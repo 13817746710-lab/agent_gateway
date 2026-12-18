@@ -1,0 +1,104 @@
+# Standalone LLM Gateway configuration
+# Copy to config.yaml (optional; config.example.yaml is used as a fallback).
+# Placeholders use ${ENV:-default} and are expanded when the file is loaded.
+
+server:
+  host: 127.0.0.1
+  port: 8010
+
+# SQLite database for prompt versions, usage ledger and stream checkpoints.
+data_dir: ./data
+
+llm_gateway:
+  service_name: deer-flow-llm-gateway
+
+  # Caller keys accepted by the gateway. Leave empty for local anonymous dev.
+  # Upstream provider keys never leave this process.
+  api_keys:
+    - ${GATEWAY_API_KEY:-}
+
+  # Non-streaming structured output repair attempts after schema validation fails.
+  structured_output_retries: 1
+
+  retry:
+    max_attempts_per_route: 2
+    base_delay_seconds: 0.25
+    max_delay_seconds: 4
+    retry_statuses: [408, 409, 429, 500, 502, 503, 504]
+
+  circuit_breaker:
+    failure_threshold: 5
+    cooldown_seconds: 30
+
+  rate_limit:
+    enabled: true
+    requests_per_minute: 60
+    burst: 10
+
+  # Off by default: when enabled the gateway persists streamed output text.
+  stream_checkpoint:
+    enabled: false
+    flush_interval_seconds: 1
+    max_chars: 200000
+
+  # Per-provider cap on concurrent in-flight upstream requests (0 = unlimited).
+  concurrency:
+    max_per_provider: 10
+
+  # Per-caller usage budget over a sliding window (off by default).
+  # Exceeding either limit returns 429 budget_exceeded with Retry-After.
+  budget:
+    enabled: false
+    window_seconds: 86400
+    max_cost_usd: null
+    max_total_tokens: null
+
+  providers:
+    openai:
+      base_url: ${OPENAI_BASE_URL:-https://api.openai.com}
+      api_key: ${OPENAI_API_KEY:-}
+      enabled: false
+      timeout_seconds: 120
+      # max_concurrency: 8  # optional per-provider override of concurrency.max_per_provider
+    deepseek:
+      base_url: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      api_key: ${DEEPSEEK_API_KEY:-}
+      enabled: false
+      timeout_seconds: 120
+
+  # Logical model aliases resolved into candidate routes (provider + real model).
+  models:
+    smart:
+      strategy: priority
+      routes:
+        - provider: openai
+          model: gpt-5.2
+          api: both
+        - provider: deepseek
+          model: deepseek-chat
+          api: chat
+    fast:
+      strategy: weighted_round_robin
+      routes:
+        - provider: openai
+          model: gpt-5-mini
+          weight: 3
+          api: both
+        - provider: deepseek
+          model: deepseek-chat
+          weight: 1
+          api: chat
+
+  # USD price per million tokens, keyed by upstream real model name.
+  pricing:
+    gpt-5.2:
+      input_per_million: 1.75
+      output_per_million: 14
+      cached_input_per_million: 0.175
+    gpt-5-mini:
+      input_per_million: 0.25
+      output_per_million: 2
+      cached_input_per_million: 0.025
+    deepseek-chat:
+      input_per_million: 0.28
+      output_per_million: 0.42
